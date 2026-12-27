@@ -79,7 +79,7 @@ Add-LocalGroupMember -SID S-1-5-32-559 -Member $env:USERNAME
 
 | 游戏 | 情况 |
 |---|---|
-| 卡拉彼丘 | 旧版实际用过；新版待实测 |
+| 卡拉彼丘 | 实测可用 |
 | Combat Master | 新版待实测 |
 | CS2、三角洲行动、Apex | 用 PresentMon 录到过逐帧数据，没用本工具测过 |
 
