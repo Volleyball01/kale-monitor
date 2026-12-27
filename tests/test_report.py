@@ -1,0 +1,125 @@
+"""用合成数据检查归因规则。运行：python -m unittest discover tests"""
+import csv
+import datetime as dt
+import gzip
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import report
+
+T0 = dt.datetime(2026, 1, 2, 21, 0, 0)
+at = lambda s: T0 + dt.timedelta(seconds=s)
+hms = lambda s: at(s).strftime("%H:%M:%S.%f")[:-3]
+
+
+def make(spikes=((0, 200),), brake=None, therm=None, perf=None, second=None, base=T0):
+    """spikes 是 (秒, 毫秒)；brake、therm、perf 是 秒 -> 值 的函数。"""
+    frames = [{"t": hms(s), "frame_ms": str(ms), "gpu_busy": "5", "fg": "1"} for s, ms in spikes]
+    frames += [{"t": hms(s), "frame_ms": "7", "gpu_busy": "5", "fg": "1"} for s in range(-15, 15)]
+    fast = [{"t": hms(s / 10), "cpu_perf": str(perf(s / 10) if perf else 140), "ac": "1",
+             "brake": str(brake(s / 10) if brake else 0), "sw_therm": str(therm(s / 10) if therm else 0),
+             "hw_therm": "0"} for s in range(-150, 150)]
+    seconds = {at(s): {"fg": "1", "game_read_mb": "1", "cpu_util": "30", "top": "System:10"} | (second or {})
+               for s in range(-15, 15)}
+    return report.analyze(frames, fast, seconds, base)
+
+
+class Causes(unittest.TestCase):
+    def test_unknown(self):
+        self.assertEqual(make()["cause"], report.UNKNOWN)
+
+    def test_power_brake_wins_over_everything(self):
+        e = make(brake=lambda s: 2500 if s > 0 else 0, therm=lambda s: 2500 if s > 0 else 0,
+                 perf=lambda s: 17 if 0 < s < 1 else 140,
+                 second={"game_read_mb": "200", "cpu_util": "90", "top": "browser.exe:500"})
+        self.assertEqual(e["cause"], report.POWER)
+        self.assertIn("2.5 秒", e["notes"][0])
+        self.assertIn("17%", e["notes"][0])
+        self.assertEqual(len(e["notes"]), 3)         # 供电、加载、后台；不重复算过热
+
+    def test_brake_far_from_stutter_is_ignored(self):
+        self.assertEqual(make(brake=lambda s: 2500 if s > 10 else 0)["cause"], report.UNKNOWN)
+
+    def test_two_hitches_in_one_event(self):
+        e = make(spikes=((-10, 3000), (5, 300)), brake=lambda s: 2500 if s > 5 else 0)
+        self.assertEqual((e["cause"], e["longest"]), (report.POWER, 300))
+        self.assertTrue(any("3000 毫秒" in n for n in e["notes"]))
+
+    def test_heat(self):
+        self.assertEqual(make(therm=lambda s: 800 if s > 0 else 0)["cause"], report.HEAT)
+
+    def test_slowdown_without_signal(self):
+        self.assertEqual(make(perf=lambda s: 20 if 0 < s < 1 else 140)["cause"], report.SLOWDOWN)
+
+    def test_loading_threshold_depends_on_length(self):
+        disk = {"game_read_mb": "80"}
+        self.assertEqual(make(spikes=((0, 1500),), second=disk)["cause"], report.LOADING)
+        self.assertEqual(make(spikes=((0, 200),), second=disk)["cause"], report.UNKNOWN)
+
+    def test_background_needs_busy_cpu(self):
+        top = {"top": "browser.exe:300 browser.exe:150"}
+        self.assertEqual(make(second=top | {"cpu_util": "80"})["cause"], report.BACKGROUND)
+        self.assertEqual(make(second=top | {"cpu_util": "40"})["cause"], report.UNKNOWN)
+
+    def test_network_is_only_a_note(self):
+        e = make(second={"ping_net": "-1", "ping_router": "2"})
+        self.assertEqual(e["cause"], report.UNKNOWN)
+        self.assertIn("到路由器正常", e["notes"][0])
+
+    def test_missing_values(self):
+        self.assertEqual(report.analyze([], [], {}, T0)["cause"], report.UNKNOWN)
+
+    def test_clock_across_midnight(self):
+        anchor = dt.datetime(2026, 1, 3, 0, 0, 5)
+        self.assertEqual(report.clock("23:59:55.000", anchor).day, 2)
+        self.assertEqual(report.clock("00:00:01.000", dt.datetime(2026, 1, 2, 23, 59, 58)).day, 3)
+
+
+class Commands(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.old, report.DATA = report.DATA, Path(tmp.name)
+        self.addCleanup(lambda: setattr(report, "DATA", self.old))
+
+    def record(self, fps=100):
+        with (report.DATA / "20260102-210000_cs2_每秒.csv").open("w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["time", "fg", "fps"])
+            w.writerows([at(s).isoformat(" "), 1, fps] for s in range(600))
+            f.write("2026-01-0")                     # 断电留下的半行
+
+    def event(self):
+        with gzip.open(report.DATA / "20260102-210500_cs2_卡顿.csv.gz", "wt", encoding="utf-8") as f:
+            f.write("t,frame_ms,fg\n21:05:00.000,200,1\n")
+
+    def test_no_data(self):
+        self.assertIn("还没有录到数据", report.report())
+        self.assertIn("还没有录到数据", report.why())
+
+    def test_smooth(self):
+        self.record()
+        self.assertIn("今天很丝滑", report.report())
+        self.assertIn("可能真是输了", report.why())
+
+    def test_no_frames_is_not_called_smooth_silently(self):
+        self.record(fps=0)
+        self.assertIn("没有录到逐帧数据", report.report())
+        self.assertIn("没有录到逐帧数据", report.why())
+
+    def test_event(self):
+        self.record()
+        self.event()
+        self.assertIn("共 1 段卡顿", report.report())
+        self.assertIn("确实卡了", report.why())
+        self.assertIn("CS2", report.why(dt.time(21, 6)))
+        self.assertIn("可能真是输了", report.why(dt.time(21, 1)))
+        self.assertIn("没有在录制", report.why(dt.time(12, 0)))
+        self.assertIn("没有录制", report.report(dt.date(2026, 1, 1)))
+
+
+if __name__ == "__main__":
+    unittest.main()

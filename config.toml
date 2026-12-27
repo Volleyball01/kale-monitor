@@ -1,0 +1,40 @@
+# 改完后运行 kale stop，再 kale start 才生效。
+
+# 要监测的游戏。方括号里的短名用于文件名和 --game 参数，只用小写字母、数字和连字符。
+[games.strinova]
+name = "卡拉彼丘"
+exe = "Strinova-Win64-Shipping.exe"
+
+[games.combat-master]
+name = "Combat Master"
+exe = "CombatMaster.exe"
+
+[games.cs2]
+name = "CS2"
+exe = "cs2.exe"
+
+[games.delta-force]
+name = "三角洲行动"
+exe = "DeltaForceClient-Win64-Shipping.exe"
+
+[games.apex]
+name = "Apex"
+exe = "r5apex_dx12.exe"
+
+[stutter]
+spike_ms = 80       # 单帧达到这个时长就算卡顿
+slow_ms = 50        # 1 秒内超过 slow_ms 的帧达到 slow_count 个，也算卡顿
+slow_count = 3
+before_s = 15       # 卡顿前后各保存多少秒
+after_s = 15
+
+[storage]
+keep_days = 14      # 超过天数或总量上限的旧数据会自动删除
+max_mb = 200
+
+[network]
+ping_host = "1.1.1.1"   # 测公网延迟的 IPv4 地址；留空就不测
+
+[tools]
+presentmon = ""         # PresentMon 控制台程序的路径；留空自动查找
+lenovo_helper = true    # 仅部分联想游戏本：读取 CPU 温度和风扇，需要先编译 lenovo_helper.cs

@@ -1,0 +1,8 @@
+# 录到的数据和日志留在本机
+data/
+local/
+*.log
+
+# 编译产物
+*.exe
+__pycache__/
