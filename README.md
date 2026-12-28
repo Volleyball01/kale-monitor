@@ -73,6 +73,16 @@ Add-LocalGroupMember -SID S-1-5-32-559 -Member $env:USERNAME
 
 “疑似”只说明两件事同时发生，不代表一定是它造成的。判断标准来自少量实际数据，换一台电脑可能要调整。供电制动也只说明主板踩了刹车，分不清是适配器、插头还是主板的问题。
 
+## 给 Agent 用
+
+六十多项数据，人看着头大，Agent 正好用得上。让它打开本文件夹，然后把这句发给它：
+
+```text
+刚才打游戏卡了一下，大概是 21:35。先读 AGENTS.md，再翻一下录到的数据，用人话告诉我更可能是谁的锅。证据不够就直说，别硬猜。
+```
+
+每列什么意思、按什么顺序查、哪些话不能说死，都写在 [AGENTS.md](AGENTS.md) 里。kale 自己不上传数据；如果你用的是联网的 Agent，它读到的内容会发给对应的 AI 服务。
+
 ## 支持哪些游戏
 
 默认名单有五款。要加别的，在 [config.toml](config.toml) 里加三行。
@@ -123,6 +133,8 @@ Named after "kǎ le" (卡了), what Chinese gamers yell when a game stutters. It
 kale-monitor waits in the background on Windows. When a game hitches, it saves about 15 seconds of data on each side: every frame time, plus CPU and GPU clocks, power, throttling signals, disk reads, background load and ping. `kale why` then shows what else was going wrong at that moment, or tells you the evidence isn't there.
 
 It was written to catch hitches that leave nothing in the system logs, such as the motherboard briefly slamming the brakes on the CPU and GPU. Command output is in Chinese. NVIDIA GPUs only for power and throttling data. It doesn't boost FPS.
+
+Sixty-odd columns are a lot for a human, so hand them to your AI agent. Open this folder with it and ask: "My game just stuttered at around 21:35. Read AGENTS.md, check the recorded data, and tell me what most likely caused it. If the evidence isn't there, say so." The guide is in Chinese, but the agent can answer in your language. kale-monitor never uploads your data; a cloud-based agent will send what it reads to its AI provider.
 
 Needs Windows 11, Python 3.11+ and [Intel PresentMon](https://github.com/GameTechDev/PresentMon/releases); your user must be in the `Performance Log Users` group. Run `.\kale start` before launching the game.
 
