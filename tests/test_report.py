@@ -108,7 +108,9 @@ class Commands(unittest.TestCase):
     def test_no_frames_is_not_called_smooth_silently(self):
         self.record(fps=0)
         self.assertIn("没有录到逐帧数据", report.report())
-        self.assertIn("没有录到逐帧数据", report.why())
+        for text in (report.why(), report.why(dt.time(21, 1))):
+            self.assertIn("没法判", text)
+            self.assertNotIn("输了", text)
 
     def test_event(self):
         self.record()

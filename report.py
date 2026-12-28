@@ -245,7 +245,6 @@ def why(at=None, day=None, game=None):
     paths = recordings(game)
     if not paths:
         return "还没有录到数据。先运行 kale start，再开游戏。"
-    lost = "没查到卡顿，兄弟，这把可能真是输了🤓"
     if at:
         rec = target = None
         for p in reversed(paths):                    # 从最近的录制往前找，录制可能跨午夜
@@ -264,7 +263,7 @@ def why(at=None, day=None, game=None):
             return f"{f'{day} ' if day else ''}{at:%H:%M} 没有在录制。"
         close = [p for p in event_paths(game) if abs(path_time(p) - target) <= dt.timedelta(minutes=3)]
         if not close:
-            return f"{lost}\n{target:%Y-%m-%d %H:%M} 前后 3 分钟没有录到卡顿。" + frame_note(rec)
+            return no_event(rec, f"{target:%Y-%m-%d %H:%M} 前后 3 分钟没有录到卡顿。")
         path = min(close, key=lambda p: abs(path_time(p) - target))
     else:
         days = [p for p in paths if path_time(p).date() == day] if day else paths
@@ -274,12 +273,15 @@ def why(at=None, day=None, game=None):
         inside = [p for p in event_paths(game) if path_time(p) >= rec.start - dt.timedelta(minutes=1)
                   and path_time(p) <= rec.end + dt.timedelta(minutes=1)]
         if not inside:
-            return f"{lost}\n最近一次录制：{rec.start:%m-%d %H:%M} 到 {rec.end:%H:%M}。" + frame_note(rec)
+            return no_event(rec, f"最近一次录制：{rec.start:%m-%d %H:%M} 到 {rec.end:%H:%M}。")
         path = inside[-1]
     e = load_event(path, rec.rows)
     opening = "确实卡了，但证据不足，暂不甩锅。" if e["cause"] == UNKNOWN else "真卡了，没骗你。"
     return f"{opening}\n\n{game_name(e['game'])}  {e['time']:%Y-%m-%d}\n{describe(e)}"
 
 
-def frame_note(rec):
-    return "" if rec.has_frames else "\n注意：这次没有录到逐帧数据，可能漏掉了卡顿。原因见 kale.log。"
+def no_event(rec, detail):
+    """没有逐帧数据时不能说没卡。"""
+    if not rec.has_frames:
+        return f"这次没录到逐帧数据，没法判。原因见 kale.log。\n{detail}"
+    return f"没查到卡顿，兄弟，这把可能真是输了🤓\n{detail}"
