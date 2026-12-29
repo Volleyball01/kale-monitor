@@ -229,11 +229,14 @@ def report(day=None, game=None, everything=False):
     played = sum(r.played for r in recs)
     games = "、".join(dict.fromkeys(game_name(r.game) for r in recs))
     out = [f"🥬 卡了监测 · {day}", f"{games}，在前台玩了 {span(played)}", ""]
-    none = not any(r.has_frames for r in recs)
-    blind = played if none else sum(r.blind for r in recs)
+    anywhere = any(r.has_frames for r in recs)
+    blind = sum(r.blind for r in recs) if anywhere else played
+    none = played - blind <= 0                        # 前台一帧都没有，后台有帧也不算
     partial = not none and blind >= BLIND_S
-    if none:
+    if not anywhere:
         out += ["注意：这天没有录到逐帧数据，只能发现整机降速。原因见 kale.log。", ""]
+    elif none and played:
+        out += ["注意：游戏在前台时没有录到逐帧数据，只能发现整机降速。原因见 kale.log。", ""]
     elif partial:
         out += [f"注意：在前台的时间里，有 {span(blind)}没有逐帧数据，那段时间的卡顿可能漏掉了。原因见 kale.log。", ""]
     if not events:

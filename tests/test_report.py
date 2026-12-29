@@ -134,6 +134,26 @@ class Commands(unittest.TestCase):
         self.assertIn("录到逐帧数据的 1 分钟里没发现卡顿，其余时间无法判断", text)
         self.assertNotIn("丝滑", text)
 
+    def background_only_frames(self, fg_seconds):
+        """前台 fg_seconds 秒一帧都没有，之后 600 秒在后台、有帧。"""
+        with (report.DATA / "20260102-210000_cs2_每秒.csv").open("w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["time", "fg", "fps"])
+            w.writerows([at(s).isoformat(" "), 1, 0] for s in range(fg_seconds))
+            w.writerows([at(s).isoformat(" "), 0, 100] for s in range(fg_seconds, fg_seconds + 600))
+
+    def test_foreground_without_frames_is_unknown(self):
+        for fg_seconds in (30, 300):                 # 低于和超过 60 秒的门槛
+            with self.subTest(fg_seconds=fg_seconds):
+                for p in report.DATA.iterdir():
+                    p.unlink()
+                self.background_only_frames(fg_seconds)
+                text = report.report()
+                self.assertIn("游戏在前台时没有录到逐帧数据", text)
+                self.assertIn("不能说今天没卡", text)
+                self.assertNotIn("丝滑", text)
+                self.assertNotIn("0 分钟里", text)
+
     def test_a_few_blind_seconds_still_smooth(self):
         self.record(framed=600 - 30)
         self.assertIn("今天很丝滑", report.report())
