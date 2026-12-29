@@ -45,7 +45,10 @@ Add-LocalGroupMember -SID S-1-5-32-559 -Member $env:USERNAME
 .\kale start          # 在后台开始监测
 .\kale status
 .\kale stop
+.\kale test           # 用编出来的数据演示一遍输出，不碰真实记录
 ```
+
+`kale test` 只说明判断和显示正常，不说明这台电脑能录到逐帧数据；要确认录制，还是开一把游戏试试。
 
 想在任何位置直接敲 `kale`，就把本文件夹加进 PATH。想开机自动运行，按 `Win+R` 输入 `shell:startup`，在里面建一个快捷方式，目标填 `pythonw "<本文件夹>\kale.py" run`。
 
