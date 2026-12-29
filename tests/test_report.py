@@ -85,11 +85,14 @@ class Commands(unittest.TestCase):
         self.old, report.DATA = report.DATA, Path(tmp.name)
         self.addCleanup(lambda: setattr(report, "DATA", self.old))
 
-    def record(self, fps=100):
-        with (report.DATA / "20260102-210000_cs2_每秒.csv").open("w", encoding="utf-8", newline="") as f:
+    def record(self, fps=100, start=0, length=600, framed=None):
+        """framed：只有开头这么多秒有帧，其余秒 fps 为 0。"""
+        name = f"{at(start):%Y%m%d-%H%M%S}_cs2_每秒.csv"
+        with (report.DATA / name).open("w", encoding="utf-8", newline="") as f:
             w = csv.writer(f)
             w.writerow(["time", "fg", "fps"])
-            w.writerows([at(s).isoformat(" "), 1, fps] for s in range(600))
+            w.writerows([at(s).isoformat(" "), 1, fps if framed is None or s - start < framed else 0]
+                        for s in range(start, start + length))
             f.write("2026-01-0")                     # 断电留下的半行
 
     def event(self):
@@ -107,10 +110,53 @@ class Commands(unittest.TestCase):
 
     def test_no_frames_is_not_called_smooth_silently(self):
         self.record(fps=0)
-        self.assertIn("没有录到逐帧数据", report.report())
+        text = report.report()
+        self.assertIn("没有录到逐帧数据", text)
+        self.assertIn("不能说今天没卡", text)
+        self.assertNotIn("丝滑", text)
         for text in (report.why(), report.why(dt.time(21, 1))):
             self.assertIn("没法判", text)
             self.assertNotIn("输了", text)
+
+    def test_some_recordings_without_frames(self):
+        self.record()
+        self.record(fps=0, start=3600)
+        text = report.report()
+        self.assertIn("有 10 分钟没有逐帧数据", text)
+        self.assertIn("录到逐帧数据的 10 分钟里没发现卡顿，其余时间无法判断", text)
+        self.assertNotIn("丝滑", text)
+
+    def test_long_session_with_one_minute_of_frames(self):
+        self.record(length=2 * 3600 + 60, framed=60)
+        text = report.report()
+        self.assertIn("玩了 2 小时 1 分钟", text)
+        self.assertIn("有 2 小时没有逐帧数据", text)
+        self.assertIn("录到逐帧数据的 1 分钟里没发现卡顿，其余时间无法判断", text)
+        self.assertNotIn("丝滑", text)
+
+    def background_only_frames(self, fg_seconds):
+        """前台 fg_seconds 秒一帧都没有，之后 600 秒在后台、有帧。"""
+        with (report.DATA / "20260102-210000_cs2_每秒.csv").open("w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["time", "fg", "fps"])
+            w.writerows([at(s).isoformat(" "), 1, 0] for s in range(fg_seconds))
+            w.writerows([at(s).isoformat(" "), 0, 100] for s in range(fg_seconds, fg_seconds + 600))
+
+    def test_foreground_without_frames_is_unknown(self):
+        for fg_seconds in (30, 300):                 # 低于和超过 60 秒的门槛
+            with self.subTest(fg_seconds=fg_seconds):
+                for p in report.DATA.iterdir():
+                    p.unlink()
+                self.background_only_frames(fg_seconds)
+                text = report.report()
+                self.assertIn("游戏在前台时没有录到逐帧数据", text)
+                self.assertIn("不能说今天没卡", text)
+                self.assertNotIn("丝滑", text)
+                self.assertNotIn("0 分钟里", text)
+
+    def test_a_few_blind_seconds_still_smooth(self):
+        self.record(framed=600 - 30)
+        self.assertIn("今天很丝滑", report.report())
 
     def test_event(self):
         self.record()

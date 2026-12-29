@@ -15,6 +15,7 @@ NEAR = 3                    # 信号离卡顿帧几秒以内才算有关
 SPIKE_MS, SLOW_MS = CONFIG["stutter"]["spike_ms"], CONFIG["stutter"]["slow_ms"]
 PERF_LOW, PERF_FLOOR = 60, 30  # 和 recorder.py 的降速触发条件一致
 LONG_MS = 1000
+BLIND_S = 60                # 前台没有帧数据累计达到这么多秒，就不说「很丝滑」
 READ_LONG, READ_SHORT = 60, 100  # 每秒读盘 MB：长卡 / 短卡。不卡时超过它们的时间约占 2% / 0.4%
 BUSY_CORES, BUSY_CPU = 300, 60   # 其他程序合计占满 3 个核心，且整体 CPU 达到 60%
 
@@ -77,8 +78,19 @@ class Recording:
         return sum(r.get("fg") == "1" for r in self.rows.values())
 
     @property
+    def blind(self):
+        """在前台、却没收到帧的秒数。"""
+        return sum(r.get("fg") == "1" and not num(r, "fps") for r in self.rows.values())
+
+    @property
     def has_frames(self):
         return any(num(r, "fps") for r in self.rows.values())
+
+
+def span(s):
+    """秒数写成“2 小时 5 分钟”；不满 1 分钟但不为 0 时算 1 分钟。"""
+    h, m = divmod(max(int(s) // 60, 1) if s else 0, 60)
+    return f"{h} 小时" + (f" {m} 分钟" if m else "") if h else f"{m} 分钟"
 
 
 def recordings(game=None):
@@ -216,11 +228,27 @@ def report(day=None, game=None, everything=False):
 
     played = sum(r.played for r in recs)
     games = "、".join(dict.fromkeys(game_name(r.game) for r in recs))
-    out = [f"🥬 卡了监测 · {day}", f"{games}，在前台玩了 {played // 3600} 小时 {played % 3600 // 60} 分钟", ""]
-    if not any(r.has_frames for r in recs):
+    out = [f"🥬 卡了监测 · {day}", f"{games}，在前台玩了 {span(played)}", ""]
+    anywhere = any(r.has_frames for r in recs)
+    blind = sum(r.blind for r in recs) if anywhere else played
+    none = played - blind <= 0                        # 前台一帧都没有，后台有帧也不算
+    partial = not none and blind >= BLIND_S
+    if not anywhere:
         out += ["注意：这天没有录到逐帧数据，只能发现整机降速。原因见 kale.log。", ""]
+    elif none and played:
+        out += ["注意：游戏在前台时没有录到逐帧数据，只能发现整机降速。原因见 kale.log。", ""]
+    elif partial:
+        out += [f"注意：在前台的时间里，有 {span(blind)}没有逐帧数据，那段时间的卡顿可能漏掉了。原因见 kale.log。", ""]
     if not events:
-        return "\n".join(out + ["今天很丝滑，未检测到卡顿。" if played else "游戏一直在后台，没有判断卡顿。"])
+        if not played:
+            last = "游戏一直在后台，没有判断卡顿。"
+        elif none:
+            last = "没录到卡顿，但没有逐帧数据，不能说今天没卡。"
+        elif partial:
+            last = f"录到逐帧数据的 {span(played - blind)}里没发现卡顿，其余时间无法判断。"
+        else:
+            last = "今天很丝滑，未检测到卡顿。"
+        return "\n".join(out + [last])
 
     out.append(f"共 {len(events)} 段卡顿：")
     count = Counter(e["cause"] for e in events)
