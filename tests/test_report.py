@@ -85,11 +85,12 @@ class Commands(unittest.TestCase):
         self.old, report.DATA = report.DATA, Path(tmp.name)
         self.addCleanup(lambda: setattr(report, "DATA", self.old))
 
-    def record(self, fps=100):
-        with (report.DATA / "20260102-210000_cs2_每秒.csv").open("w", encoding="utf-8", newline="") as f:
+    def record(self, fps=100, start=0):
+        name = f"{at(start):%Y%m%d-%H%M%S}_cs2_每秒.csv"
+        with (report.DATA / name).open("w", encoding="utf-8", newline="") as f:
             w = csv.writer(f)
             w.writerow(["time", "fg", "fps"])
-            w.writerows([at(s).isoformat(" "), 1, fps] for s in range(600))
+            w.writerows([at(s).isoformat(" "), 1, fps] for s in range(start, start + 600))
             f.write("2026-01-0")                     # 断电留下的半行
 
     def event(self):
@@ -107,10 +108,20 @@ class Commands(unittest.TestCase):
 
     def test_no_frames_is_not_called_smooth_silently(self):
         self.record(fps=0)
-        self.assertIn("没有录到逐帧数据", report.report())
+        text = report.report()
+        self.assertIn("没有录到逐帧数据", text)
+        self.assertIn("不能说今天没卡", text)
+        self.assertNotIn("丝滑", text)
         for text in (report.why(), report.why(dt.time(21, 1))):
             self.assertIn("没法判", text)
             self.assertNotIn("输了", text)
+
+    def test_some_recordings_without_frames(self):
+        self.record()
+        self.record(fps=0, start=3600)
+        text = report.report()
+        self.assertIn("有 1 次录制没有逐帧数据", text)
+        self.assertIn("今天很丝滑", text)
 
     def test_event(self):
         self.record()

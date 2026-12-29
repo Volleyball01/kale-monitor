@@ -217,10 +217,19 @@ def report(day=None, game=None, everything=False):
     played = sum(r.played for r in recs)
     games = "、".join(dict.fromkeys(game_name(r.game) for r in recs))
     out = [f"🥬 卡了监测 · {day}", f"{games}，在前台玩了 {played // 3600} 小时 {played % 3600 // 60} 分钟", ""]
-    if not any(r.has_frames for r in recs):
+    blind = [r for r in recs if not r.has_frames]
+    if len(blind) == len(recs):
         out += ["注意：这天没有录到逐帧数据，只能发现整机降速。原因见 kale.log。", ""]
+    elif blind:
+        out += [f"注意：有 {len(blind)} 次录制没有逐帧数据，那几段的卡顿可能漏掉了。原因见 kale.log。", ""]
     if not events:
-        return "\n".join(out + ["今天很丝滑，未检测到卡顿。" if played else "游戏一直在后台，没有判断卡顿。"])
+        if not played:
+            last = "游戏一直在后台，没有判断卡顿。"
+        elif len(blind) == len(recs):
+            last = "没录到卡顿，但没有逐帧数据，不能说今天没卡。"
+        else:
+            last = "今天很丝滑，未检测到卡顿。"
+        return "\n".join(out + [last])
 
     out.append(f"共 {len(events)} 段卡顿：")
     count = Counter(e["cause"] for e in events)
