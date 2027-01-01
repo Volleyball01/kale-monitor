@@ -23,8 +23,9 @@ SECOND_COLS = ["time", "fg", "fps", "cpu_util", "game_read_mb", "top"]
 # 场景：(名字, 第几秒卡, 最长一帧毫秒, 高频数据怎么变, 每秒数据怎么变)
 # 高频函数的参数是离卡顿的秒数，返回要覆盖的列。
 SCENES = [
-    ("供电", 120, 310, lambda s: {"brake": 2500 if s > 0 else 0, "cpu_perf": 17 if 0 < s < 1 else 140}, {}),
-    ("过热", 360, 220, lambda s: {"sw_therm": 800 if s > 0 else 0}, {}),
+    ("HW Power Brake", 120, 310, lambda s: {"brake": 2500 if s > 0 else 0, "cpu_perf": 17 if 0 < s < 1 else 140}, {}),
+    ("电源切换", 240, 200, lambda s: {"ac": int(s <= 0)}, {}),
+    ("显卡温度限速", 360, 220, lambda s: {"sw_therm": 800 if s > 0 else 0}, {}),
     ("降速", 600, 180, lambda s: {"cpu_perf": 20 if 0 < s < 1 else 140}, {}),
     ("加载", 840, 260, lambda s: {}, {"game_read_mb": "200"}),
     ("后台", 1080, 150, lambda s: {}, {"cpu_util": "85", "top": "browser.exe:400"}),
@@ -49,7 +50,7 @@ def write_gz(path, cols, rows):
 
 
 def build(folder):
-    """在 folder 里写一次 30 分钟的游戏和六段卡顿，格式和 recorder.py 写的一样。"""
+    """在 folder 里写一次 30 分钟的游戏和七段卡顿，格式和 recorder.py 写的一样。"""
     seconds = {s: {"time": at(s).isoformat(" "), "fg": 1, "fps": 144, "cpu_util": "30",
                    "game_read_mb": "1", "top": "System:10"} for s in range(LENGTH)}
     for _, sec, ms, fast, second in SCENES:

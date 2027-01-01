@@ -38,7 +38,23 @@ class Causes(unittest.TestCase):
         self.assertEqual(e["cause"], report.POWER)
         self.assertIn("2.5 秒", e["notes"][0])
         self.assertIn("17%", e["notes"][0])
-        self.assertEqual(len(e["notes"]), 3)         # 供电、加载、后台；不重复算过热
+        self.assertIn("信号来源未知", e["notes"][0])
+        self.assertIn("温度限速", e["notes"][1])
+        self.assertEqual(len(e["notes"]), 4)
+
+    def test_ac_and_brake_are_distinct(self):
+        rows = [{"t": hms(0), "ac": "1", "brake": "0"}, {"t": hms(1), "ac": "0", "brake": "0"}]
+        e = report.analyze([], rows, {}, T0)
+        self.assertEqual(e["cause"], report.AC)
+        self.assertNotIn("HW Power Brake", str(e["notes"]))
+        rows[1]["brake"] = "2500"
+        e = report.analyze([], rows, {}, T0)
+        self.assertEqual(e["cause"], "HW Power Brake")
+        self.assertIn("交流电", e["notes"][0])
+        self.assertNotIn("CPU", e["notes"][0])
+
+    def test_missing_router_is_unknown(self):
+        self.assertIn("缺少路由器数据", make(second={"ping_net": "-1"})["notes"][0])
 
     def test_brake_far_from_stutter_is_ignored(self):
         self.assertEqual(make(brake=lambda s: 2500 if s > 10 else 0)["cause"], report.UNKNOWN)
@@ -47,6 +63,10 @@ class Causes(unittest.TestCase):
         e = make(spikes=((-10, 3000), (5, 300)), brake=lambda s: 2500 if s > 5 else 0)
         self.assertEqual((e["cause"], e["longest"]), (report.POWER, 300))
         self.assertTrue(any("3000 毫秒" in n for n in e["notes"]))
+
+    def test_short_brake(self):
+        e = make(brake=lambda s: 15 if s > 0 else 0)
+        self.assertIn("15 毫秒", e["notes"][0])
 
     def test_heat(self):
         self.assertEqual(make(therm=lambda s: 800 if s > 0 else 0)["cause"], report.HEAT)
@@ -157,6 +177,19 @@ class Commands(unittest.TestCase):
     def test_a_few_blind_seconds_still_smooth(self):
         self.record(framed=600 - 30)
         self.assertIn("今天很丝滑", report.report())
+
+    def test_brake_without_frames(self):
+        self.record(fps=0)
+        base = report.DATA / "20260102-210500_cs2_卡顿"
+        with gzip.open(str(base) + ".csv.gz", "wt", encoding="utf-8") as f:
+            f.write("t,frame_ms,fg\n")
+        with gzip.open(str(base) + "_高频.csv.gz", "wt", encoding="utf-8") as f:
+            f.write("t,brake\n21:05:00.000,0\n21:05:00.100,100\n")
+        text = report.why()
+        self.assertIn("HW Power Brake", text)
+        self.assertIn("无法确认", text)
+        self.assertNotIn("真卡了", text)
+        self.assertNotIn("最长一帧 0 毫秒", report.report())
 
     def test_event(self):
         self.record()

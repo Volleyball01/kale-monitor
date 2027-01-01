@@ -20,14 +20,14 @@
 真卡了，没骗你。
 
 CS2  2026-01-10
-21:35:08  最长 310 毫秒  供电
-  - 显卡收到主板的供电制动，累计 2.5 秒；CPU 同时降到基础频率的 20%
+21:35:08  最长 310 毫秒  HW Power Brake
+  - 显卡响应外部信号降频，累计 2.5 秒，信号来源未知；附近 CPU 最低为基础频率的 20%
   - 其他程序占了约 3 个核心（browser.exe），整体 CPU 70%
 ```
 
 ## 为什么写它
 
-有的卡顿就那么一下，系统日志里什么都没有，人们多半先怪网。可有时不是网，也不是游戏：主板让显卡和 CPU 一起急刹车，速度掉到平时的零头，过一会儿又恢复。不在当时录下来，事后根本看不出来。
+有时游戏突然一顿，系统日志里什么都没有。把慢帧和硬件数据放在一起看，才发现那几秒显卡和 CPU 的频率都掉了。谁先降、为什么降，还得看当时的记录。
 
 ## 开始用
 
@@ -67,14 +67,17 @@ Add-LocalGroupMember -SID S-1-5-32-559 -Member $env:USERNAME
 
 | 结果 | 依据 |
 |---|---|
-| 供电 | 显卡驱动报告了主板发来的供电制动，或者电源在插电和电池之间切换 |
-| 过热 | 显卡驱动报告了温度限速 |
-| 降速，触发原因不明 | CPU 突然掉到很低，但没有上面两种信号 |
-| 疑似加载 | 卡的同时，游戏在大量读盘 |
-| 疑似后台占用 | 卡的同时，其他程序占满 3 个以上核心 |
+| HW Power Brake | 显卡驱动记录的外部信号触发降频时长增加 |
+| 电源切换 | 系统在附近报告过交流电和电池两种状态 |
+| 显卡温度限速 | 显卡驱动的硬件或软件温度限速计数增加 |
+| 降速，触发原因不明 | CPU 速度低，记录里未见上述信号 |
+| 疑似加载 | 慢帧附近游戏读取量较高 |
+| 疑似后台占用 | 附近其他程序合计占用达到 3 个核心，整体 CPU 占用峰值达到 60% |
 | 原因不明 | 证据不足，暂不甩锅 |
 
-“疑似”只说明两件事同时发生，不代表一定是它造成的。判断标准来自少量实际数据，换一台电脑可能要调整。供电制动也只说明主板踩了刹车，分不清是适配器、插头还是主板的问题。
+[NVIDIA 文档](https://docs.nvidia.com/deploy/nvidia-smi/index.html)中的 **HW Power Brake** 表示显卡响应外部信号而降频。它不指明信号来自哪个部件，也不能单独证明断电、适配器故障或 CPU 降速。
+
+日报按表中第一条匹配的线索分组，明细会列出其他信号。高频数据看慢帧前后各 3 秒，没有慢帧时看触发点附近。累计时长既不等于卡顿时长，也不能用来数触发次数。阈值来自少量录制，换一台电脑可能要调整。
 
 ## 给 Agent 用
 
@@ -98,7 +101,7 @@ Add-LocalGroupMember -SID S-1-5-32-559 -Member $env:USERNAME
 
 它只读系统计数器、显卡驱动和 Windows 的帧事件，不打开游戏进程、不读游戏内存。但我没有找到各家反作弊对这类工具的正式说明，不能保证零风险。
 
-显卡的功率、温度和限速数据只支持 NVIDIA。其他显卡仍有逐帧、CPU、读盘和网络数据，但看不到供电制动。
+显卡的功率、温度和限速数据只支持 NVIDIA。其他显卡仍有逐帧、CPU、读盘和网络数据，但看不到 HW Power Brake。
 
 <details>
 <summary>部分联想游戏本：再加上 CPU 温度和风扇</summary>
@@ -135,7 +138,7 @@ Named after "kǎ le" (卡了), what Chinese gamers yell when a game stutters. It
 
 kale-monitor waits in the background on Windows. When a game hitches, it saves about 15 seconds of data on each side: every frame time, plus CPU and GPU clocks, power, throttling signals, disk reads, background load and ping. `kale why` then shows what else was going wrong at that moment, or tells you the evidence isn't there.
 
-It was written to catch hitches that leave nothing in the system logs, such as the motherboard briefly slamming the brakes on the CPU and GPU. Command output is in Chinese. NVIDIA GPUs only for power and throttling data. It doesn't boost FPS.
+It was written to catch hitches that leave nothing in the system logs, such as a drop in CPU speed near a GPU HW Power Brake event. Command output is in Chinese. NVIDIA GPUs only for power and throttling data. It doesn't boost FPS.
 
 Sixty-odd columns are a lot for a human, so hand them to your AI agent. Open this folder with it and ask: "My game just stuttered at around 21:35. Read AGENTS.md, check the recorded data, and tell me what most likely caused it. If the evidence isn't there, say so." The guide is in Chinese, but the agent can answer in your language. kale-monitor never uploads your data; a cloud-based agent will send what it reads to its AI provider.
 

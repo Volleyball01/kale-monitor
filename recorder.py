@@ -190,7 +190,7 @@ class FieldValue(C.Structure):
 
 
 class Nvml:
-    # 驱动累计计数（纳秒）：软件功率限制、软件温度限制、硬件温度降速、外部供电制动
+    # 驱动累计计数（纳秒）：软件功率限制、软件温度限制、硬件温度降速、HW Power Brake（外部信号触发的 GPU 降频）
     TOTALS = {"sw_power": 74, "sw_therm": 269, "hw_therm": 270, "brake": 271}
 
     def __init__(self):
@@ -480,7 +480,7 @@ class Session:
                     if low >= 2 or (low and perf < PERF_FLOOR):
                         self.trigger(t, f"CPU降到{perf:.0f}%", machine=True)
                     if brake is not None and row.get("brake", 0) > brake:
-                        self.trigger(t, "供电制动", machine=True)
+                        self.trigger(t, "HW Power Brake", machine=True)
                     brake = row.get("brake", brake)
         except Exception as e:
             log(f"高频采样停止：{type(e).__name__}: {e}")

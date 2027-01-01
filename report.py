@@ -1,7 +1,7 @@
 """读取已录的数据，给每段卡顿找疑似原因。
 
-标准来自少量实际录制的数据，换一台电脑可能要调整。它们只说明两件事同时发生，
-不等于因果，所以除了显卡驱动直接上报的计数，其余都标「疑似」。
+同一片段可能包含多次停顿。分类仅列出附近的信号或疑似原因，
+不能据此确定故障部件。
 """
 import csv
 import datetime as dt
@@ -19,9 +19,9 @@ BLIND_S = 60                # 前台没有帧数据累计达到这么多秒，�
 READ_LONG, READ_SHORT = 60, 100  # 每秒读盘 MB：长卡 / 短卡。不卡时超过它们的时间约占 2% / 0.4%
 BUSY_CORES, BUSY_CPU = 300, 60   # 其他程序合计占满 3 个核心，且整体 CPU 达到 60%
 
-POWER, HEAT, SLOWDOWN = "供电", "过热", "降速，触发原因不明"
+POWER, AC, HEAT, SLOWDOWN = "HW Power Brake", "电源切换", "显卡温度限速", "降速，触发原因不明"
 LOADING, BACKGROUND, UNKNOWN = "疑似加载", "疑似后台占用", "原因不明"
-CAUSES = [POWER, HEAT, SLOWDOWN, LOADING, BACKGROUND, UNKNOWN]
+CAUSES = [POWER, AC, HEAT, SLOWDOWN, LOADING, BACKGROUND, UNKNOWN]
 
 EVENT_RE = re.compile(r"(\d{8}-\d{6})(?:_([a-z0-9-]+))?_卡顿(_启动1分钟内)?\.csv\.gz")
 SECOND_RE = re.compile(r"(\d{8}-\d{6})(?:_([a-z0-9-]+))?_每秒\.csv")
@@ -121,12 +121,17 @@ def risen(rows, key, near):
     return total, times
 
 
+def counter_time(ms):
+    """短时计数也要显示，避免正增量被舍入成 0.0 秒。"""
+    return f"{ms / 1000:.1f} 秒" if ms >= 100 else f"{ms:.3g} 毫秒"
+
+
 def analyze(frames, fast, seconds, anchor):
     """返回 {cause, longest, count, at, notes, foreground}。frames 和 fast 是片段的原始行。"""
     frames = [(clock(r["t"], anchor), num(r, "frame_ms") or 0, r) for r in frames]
     fast = [(clock(r["t"], anchor), r) for r in fast]
     bad = [f for f in frames if f[1] >= SPIKE_MS] or [f for f in frames if f[1] >= SLOW_MS]
-    # 每个慢帧占的时间段；没有慢帧（持续低帧或只有整机降速）就看触发点
+    # 每个慢帧占的时间段；没有慢帧（持续低帧或只有硬件信号）就看触发点
     spans = [(t - dt.timedelta(milliseconds=ms), t) for t, ms, _ in bad] or [(anchor, anchor)]
     margin = dt.timedelta(seconds=NEAR)
     near = lambda t: any(a - margin <= t <= b + margin for a, b in spans)
@@ -146,22 +151,24 @@ def analyze(frames, fast, seconds, anchor):
     if brake or ac == {0, 1}:
         why = []
         if brake:
-            why.append(f"显卡收到主板的供电制动，累计 {brake / 1000:.1f} 秒")
+            why.append(f"显卡响应外部信号降频，累计 {counter_time(brake)}，信号来源未知")
         if ac == {0, 1}:
-            why.append("电源在插电和电池之间切换过")
+            why.append("系统记录到交流电和电池两种状态")
         if slowed:
-            why.append(f"CPU 同时降到基础频率的 {low:.0f}%")
-        found.append((POWER, "；".join(why)))
-    # 供电制动时驱动也会累加温度计数，所以有制动就不再算过热
-    heat = max(risen(fast, k, near)[0] for k in ("hw_therm", "sw_therm"))
-    if heat and not brake:
-        found.append((HEAT, f"显卡因温度限速，累计 {heat / 1000:.1f} 秒"))
+            why.append(f"附近 CPU 最低为基础频率的 {low:.0f}%")
+        found.append((POWER if brake else AC, "；".join(why)))
+    # 日报按首项分组，明细保留同一片段内的其他信号。
+    thermal = [(label, risen(fast, key, near)[0]) for key, label in
+               (("hw_therm", "硬件"), ("sw_therm", "软件"))]
+    limits = [f"{label}累计 {counter_time(ms)}" for label, ms in thermal if ms]
+    if limits:
+        found.append((HEAT, "显卡温度限速计数增加，" + "、".join(limits)))
     if slowed and not found:
-        found.append((SLOWDOWN, f"CPU 降到基础频率的 {low:.0f}%，但没有供电或过热信号"))
+        found.append((SLOWDOWN, f"CPU 最低为基础频率的 {low:.0f}%，现有记录未显示触发原因"))
 
     read = max(nums(rows, "game_read_mb"), default=0)
     if read >= (READ_LONG if longest >= LONG_MS else READ_SHORT):
-        found.append((LOADING, f"游戏同时在大量读盘，每秒最多 {read:.0f} MB"))
+        found.append((LOADING, f"附近游戏读取量较高，每秒最多 {read:.0f} MB"))
 
     busiest, names = 0, ""
     for r in rows:
@@ -175,21 +182,23 @@ def analyze(frames, fast, seconds, anchor):
 
     notes = [text for _, text in found]
     if brake_at:
-        # 一段里可能混着两次停顿，时长只算制动附近的
+        # 一段里可能混着两次停顿，时长只算 HW Power Brake 附近的
         touches = lambda f, m: any(f[0] - dt.timedelta(milliseconds=f[1]) - m <= t <= f[0] + m for t in brake_at)
         hit = [f for f in bad if touches(f, second)] or [f for f in bad if touches(f, margin)]
         if hit and max(f[1] for f in hit) < longest:
-            notes.append(f"同一段里 {at:%H:%M:%S} 还有一次 {longest:.0f} 毫秒的停顿，不在制动的时刻，可能是另一回事")
+            notes.append(f"同一段里 {at:%H:%M:%S} 还有一次 {longest:.0f} 毫秒的停顿，与 HW Power Brake 计数增加的时间错开，可能是另一回事")
             at, longest, worst = max(hit, key=lambda f: f[1])
     pings = nums(rows, "ping_net")
     if pings and (min(pings) < 0 or max(pings) >= 100):
         router = nums(rows, "ping_router")
-        where = "到路由器也不稳" if router and (min(router) < 0 or max(router) >= 100) else "到路由器正常"
+        where = "缺少路由器数据"
+        if router:
+            where = "到路由器也不稳" if min(router) < 0 or max(router) >= 100 else "到路由器正常"
         notes.append(f"网络当时也不稳（{where}），但网络一般不会拉长帧时间")
     if not found and bad:
         busy = num(worst, "gpu_busy")
         if busy is not None and longest:
-            side = "显卡一直在忙" if busy >= longest * 0.7 else "时间花在 CPU 一侧，也就是游戏还没交出画面"
+            side = "显卡忙碌时间占比较高" if busy >= longest * 0.7 else "显卡忙碌时间占比较低，还要查 CPU 和等待时间"
             notes.append(f"最长的那一帧里，{side}")
     return {"cause": found[0][0] if found else UNKNOWN, "longest": longest, "count": len(bad), "at": at,
             "notes": notes, "foreground": not bad or any(r.get("fg") == "1" for _, _, r in bad)}
@@ -205,8 +214,9 @@ def load_event(path, seconds):
 
 def describe(e, indent="  "):
     tags = [t for t, on in (("开始录制 1 分钟内", e["warm"]), ("当时在后台", not e["foreground"]),
-                            ("旧数据，没有供电记录", not e["fast"])) if on]
-    line = f"{e['at']:%H:%M:%S}  最长 {e['longest']:.0f} 毫秒  {e['cause']}" + (f"（{'，'.join(tags)}）" if tags else "")
+                            ("缺少高频数据", not e["fast"])) if on]
+    duration = f"最长 {e['longest']:.0f} 毫秒" if e["longest"] else "无有效帧时间"
+    line = f"{e['at']:%H:%M:%S}  {duration}  {e['cause']}" + (f"（{'，'.join(tags)}）" if tags else "")
     return "\n".join([line] + [f"{indent}- {n}" for n in e["notes"]])
 
 
@@ -234,9 +244,9 @@ def report(day=None, game=None, everything=False):
     none = played - blind <= 0                        # 前台一帧都没有，后台有帧也不算
     partial = not none and blind >= BLIND_S
     if not anywhere:
-        out += ["注意：这天没有录到逐帧数据，只能发现整机降速。原因见 kale.log。", ""]
+        out += ["注意：这天没有录到逐帧数据，仍可能录到 CPU 降速或 HW Power Brake。原因见 kale.log。", ""]
     elif none and played:
-        out += ["注意：游戏在前台时没有录到逐帧数据，只能发现整机降速。原因见 kale.log。", ""]
+        out += ["注意：游戏在前台时没有录到逐帧数据，仍可能录到 CPU 降速或 HW Power Brake。原因见 kale.log。", ""]
     elif partial:
         out += [f"注意：在前台的时间里，有 {span(blind)}没有逐帧数据，那段时间的卡顿可能漏掉了。原因见 kale.log。", ""]
     if not events:
@@ -250,16 +260,17 @@ def report(day=None, game=None, everything=False):
             last = "今天很丝滑，未检测到卡顿。"
         return "\n".join(out + [last])
 
-    out.append(f"共 {len(events)} 段卡顿：")
+    out.append(f"共 {len(events)} 段卡顿监测记录（按首条线索分组，未必每段都卡）：")
     count = Counter(e["cause"] for e in events)
     for cause in CAUSES:
         if count[cause]:
             top = max(e["longest"] for e in events if e["cause"] == cause)
-            out.append(f"  {cause}：{count[cause]} 段，最长一帧 {top:.0f} 毫秒")
+            duration = f"最长一帧 {top:.0f} 毫秒" if top else "无有效帧时间"
+            out.append(f"  {cause}：{count[cause]} 段，{duration}")
     if count[UNKNOWN]:
         out.append("  原因不明的：证据不足，暂不甩锅。")
 
-    hard = [e for e in events if e["cause"] in (POWER, HEAT, SLOWDOWN)]
+    hard = [e for e in events if e["cause"] in (POWER, AC, HEAT, SLOWDOWN)]
     rest = sorted((e for e in events if e not in hard), key=lambda e: -e["longest"])
     shown = events if everything else sorted(hard + rest[:max(0, 10 - len(hard))], key=lambda e: e["time"])
     out += ["", "明细：" if len(shown) == len(events) else f"最值得看的 {len(shown)} 段（加 --all 看全部）："]
@@ -305,6 +316,8 @@ def why(at=None, day=None, game=None):
         path = inside[-1]
     e = load_event(path, rec.rows)
     opening = "确实卡了，但证据不足，暂不甩锅。" if e["cause"] == UNKNOWN else "真卡了，没骗你。"
+    if not e["count"]:
+        opening = "录到监测事件，片段内未见达到慢帧阈值的帧，无法确认体感卡顿。"
     return f"{opening}\n\n{game_name(e['game'])}  {e['time']:%Y-%m-%d}\n{describe(e)}"
 
 
