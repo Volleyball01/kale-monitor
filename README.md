@@ -104,13 +104,17 @@ Add-LocalGroupMember -SID S-1-5-32-559 -Member $env:USERNAME
 显卡的功率、温度和限速数据只支持 NVIDIA。其他显卡仍有逐帧、CPU、读盘和网络数据，但看不到 HW Power Brake。
 
 <details>
-<summary>部分联想游戏本：再加上 CPU 温度和风扇</summary>
+<summary>部分联想游戏本：再加上 CPU 温度、风扇和联想电源状态</summary>
 
-靠联想自带的系统接口读取，没有测试过各个机型，读不到就留空。先编译：
+还会每秒读一次联想自己的电源状态：`IsACFitForOC`（适配器是否适合高性能）和 `GetPowerChargeMode`（充电模式）。Windows 显示插着电时，它们也可能不一样。遇到 HW Power Brake、电源切换或降速，或者这两项在卡顿附近变了，`kale why` 会列出原始值，只作旁证，不参与判断原因。
+
+靠联想自带的系统接口读取，没有测试过各个机型，读不到就留空。在测过的一台机器上，这两项合计通常不到 10 毫秒；超过 0.3 秒就先留空，不耽误其他数据。先编译：
 
 ```powershell
 C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /platform:x64 /optimize /r:System.Management.dll /out:lenovo_helper.exe lenovo_helper.cs
 ```
+
+更新代码后要重新编译：先 `.\kale stop`，编译完再 `.\kale start`。沿用旧的 exe 也能录，只是没有这两项；旧录制照样能看。
 
 它需要管理员权限。为了不在打游戏时弹窗，只有 UAC 设为“从不通知”时才会启动。**不建议为了这个去改 UAC**，不启动它，其他功能照常。
 

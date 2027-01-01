@@ -126,6 +126,75 @@ def counter_time(ms):
     return f"{ms / 1000:.1f} 秒" if ms >= 100 else f"{ms:.3g} 毫秒"
 
 
+def power_samples(row):
+    """一行里可能有几次读数，用分号隔开。返回 [(查询时刻, 读数)]。"""
+    cells = {k: (row.get(k) or "").split(";") for k in ("ac_fit_oc", "charge_mode", "power_query_ms")}
+    out = []
+    for i, text in enumerate((row.get("ec_sample_time") or "").split(";")):
+        try:
+            out.append((dt.datetime.fromisoformat(text), {k: v[i] for k, v in cells.items() if i < len(v)}))
+        except ValueError:                           # 没查，或半行
+            continue
+    return out
+
+
+def steps(samples, key):
+    """某项读数依次变成过哪些值：[(值, 上一个样本的时刻, 这个样本的时刻)]，没读到的跳过。"""
+    out, prev = [], None
+    for t, r in samples:
+        v = num(r, key)
+        if v is None:
+            continue
+        if not out or out[-1][0] != v:
+            out.append((v, prev, t))
+        prev = t
+    return out
+
+
+def lenovo_power(seconds, spans, near, close, brake_at):
+    """卡顿附近的联想电源状态，返回 (说明, 有没有变化)。只列原始值，不解释数值含义。"""
+    if not any(r.get(k) for r in seconds.values() for k in ("mode", "cpu_temp", "ec_sample_time")):
+        return None, False                           # 不是联想机型，或小助手没启动
+    # 读数可能晚几秒才写出，所以多看一段，再按实际查询时刻筛选
+    early, late = dt.timedelta(seconds=NEAR + 2), dt.timedelta(seconds=NEAR + 30)
+    samples = []
+    for t, r in seconds.items():
+        if r.get("ec_sample_time") and any(a - early <= t <= b + late for a, b in spans):
+            samples += [s for s in power_samples(r) if near(s[0])]
+    samples.sort(key=lambda s: s[0])
+    ac = set(nums(close, "ac"))
+    windows = {(): "没读到", (0,): "用电池", (1,): "插电"}.get(tuple(sorted(ac)), "插电和电池都出现过")
+    head = f"联想电源状态（Windows 显示{windows}）："
+    valid = [s for s in samples if num(s[1], "ac_fit_oc") is not None or num(s[1], "charge_mode") is not None]
+    if not valid:
+        return head + ("查询过，但没读到数值" if samples else "附近没有采到"), False
+
+    parts, changed = [], False
+    for key, name in (("ac_fit_oc", "IsACFitForOC"), ("charge_mode", "GetPowerChargeMode")):
+        seq, n = steps(valid, key), len(nums([r for _, r in valid], key))
+        if not seq:
+            parts.append(f"{name} 没读到")
+        elif len(seq) == 1:
+            parts.append(f"{name} 采到 {n} 次，都是 {seq[0][0]:g}")
+        else:
+            changed = True
+            _, before, after = seq[1]
+            parts.append(f"{name} 有变化 {' → '.join(f'{v:g}' for v, _, _ in seq)}"
+                         f"（首次变化在 {before:%H:%M:%S.%f}"[:-3] + f" 到 {after:%H:%M:%S.%f}"[:-3] + " 之间）")
+    if changed and brake_at:
+        parts.append(f"HW Power Brake 计数从 {min(brake_at):%H:%M:%S.%f}"[:-3] + " 起增加")
+    # 两次停顿之间本来就不看的时段，不算采样空档
+    gaps = [((b - a).total_seconds(), a) for (a, _), (b, _) in zip(valid, valid[1:])]
+    gap = max((g for g, a in gaps if all(near(a + dt.timedelta(seconds=i)) for i in range(int(g) + 1))), default=0)
+    if gap > 2:
+        parts.append(f"相邻两次最长隔了 {gap:.1f} 秒")
+    query = nums([r for _, r in valid], "power_query_ms")
+    if query:
+        parts.append(f"查询最长 {max(query):.0f} 毫秒")
+    tail = "约 1 秒采一次，分不清 1 秒内的先后，也不能据此认定故障" if changed else "约 1 秒采一次，更短的变化可能漏掉"
+    return head + "；".join(parts) + "。" + tail, changed
+
+
 def analyze(frames, fast, seconds, anchor):
     """返回 {cause, longest, count, at, notes, foreground}。frames 和 fast 是片段的原始行。"""
     frames = [(clock(r["t"], anchor), num(r, "frame_ms") or 0, r) for r in frames]
@@ -156,6 +225,9 @@ def analyze(frames, fast, seconds, anchor):
             why.append("系统记录到交流电和电池两种状态")
         if slowed:
             why.append(f"附近 CPU 最低为基础频率的 {low:.0f}%")
+        limit = nums(close, "gpu_lim_w")
+        if limit and min(limit) < max(limit) * 0.8:
+            why.append(f"显卡功率上限最高 {max(limit):.0f} W、最低 {min(limit):.0f} W")
         found.append((POWER if brake else AC, "；".join(why)))
     # 日报按首项分组，明细保留同一片段内的其他信号。
     thermal = [(label, risen(fast, key, near)[0]) for key, label in
@@ -188,6 +260,9 @@ def analyze(frames, fast, seconds, anchor):
         if hit and max(f[1] for f in hit) < longest:
             notes.append(f"同一段里 {at:%H:%M:%S} 还有一次 {longest:.0f} 毫秒的停顿，与 HW Power Brake 计数增加的时间错开，可能是另一回事")
             at, longest, worst = max(hit, key=lambda f: f[1])
+    power, changed = lenovo_power(seconds, spans, near, close, brake_at)
+    if power and (changed or brake or ac == {0, 1} or slowed):
+        notes.append(power)                          # 只作旁证，不参与分类
     pings = nums(rows, "ping_net")
     if pings and (min(pings) < 0 or max(pings) >= 100):
         router = nums(rows, "ping_router")

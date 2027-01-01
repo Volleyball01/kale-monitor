@@ -17,13 +17,15 @@ GAME = "simulated"                                   # 只在这次运行里登�
 DAY = dt.datetime(2000, 1, 1, 21, 0, 0)              # 故意用一个不会和真实记录混淆的日期
 LENGTH = 30 * 60                                     # 这次“游戏”的秒数
 FRAME_COLS = ["t", "frame_ms", "gpu_busy", "cpu_busy", "fg"]
-FAST_COLS = ["t", "cpu_perf", "ac", "brake", "hw_therm", "sw_therm"]
-SECOND_COLS = ["time", "fg", "fps", "cpu_util", "game_read_mb", "top"]
+FAST_COLS = ["t", "cpu_perf", "ac", "brake", "hw_therm", "sw_therm", "gpu_lim_w"]
+SECOND_COLS = ["time", "fg", "fps", "cpu_util", "game_read_mb", "top",
+               "ac_fit_oc", "charge_mode", "ec_sample_time", "power_query_ms"]
 
 # 场景：(名字, 第几秒卡, 最长一帧毫秒, 高频数据怎么变, 每秒数据怎么变)
 # 高频函数的参数是离卡顿的秒数，返回要覆盖的列。
 SCENES = [
-    ("HW Power Brake", 120, 310, lambda s: {"brake": 2500 if s > 0 else 0, "cpu_perf": 17 if 0 < s < 1 else 140}, {}),
+    ("HW Power Brake", 120, 310, lambda s: {"brake": 2500 if s > 0 else 0, "cpu_perf": 17 if 0 < s < 1 else 140,
+                                           "gpu_lim_w": 15 if 0 < s < 1 else 140}, {}),
     ("电源切换", 240, 200, lambda s: {"ac": int(s <= 0)}, {}),
     ("显卡温度限速", 360, 220, lambda s: {"sw_therm": 800 if s > 0 else 0}, {}),
     ("降速", 600, 180, lambda s: {"cpu_perf": 20 if 0 < s < 1 else 140}, {}),
@@ -52,7 +54,10 @@ def write_gz(path, cols, rows):
 def build(folder):
     """在 folder 里写一次 30 分钟的游戏和七段卡顿，格式和 recorder.py 写的一样。"""
     seconds = {s: {"time": at(s).isoformat(" "), "fg": 1, "fps": 144, "cpu_util": "30",
-                   "game_read_mb": "1", "top": "System:10"} for s in range(LENGTH)}
+                   "game_read_mb": "1", "top": "System:10", "ac_fit_oc": 1, "charge_mode": 1,
+                   "ec_sample_time": at(s + 0.4).isoformat(" ", "milliseconds"), "power_query_ms": 6.5}
+               for s in range(LENGTH)}
+    seconds[SCENES[0][1]] |= {"ac_fit_oc": 0, "charge_mode": 2}  # 演示联想读数短暂变化
     for _, sec, ms, fast, second in SCENES:
         for s in range(sec - 1, sec + 2):            # 卡顿那一秒和前后各一秒
             seconds[s] |= second
@@ -60,7 +65,8 @@ def build(folder):
                   for i in range(-15 * 144, 15 * 144, 12)]
         frames.append({"t": hms(at(sec)), "frame_ms": str(ms), "gpu_busy": "5", "cpu_busy": "3", "fg": "1"})
         frames.sort(key=lambda r: r["t"])
-        tick = [{"t": hms(at(sec + i / 10)), "cpu_perf": 140, "ac": 1, "brake": 0, "hw_therm": 0, "sw_therm": 0}
+        tick = [{"t": hms(at(sec + i / 10)), "cpu_perf": 140, "ac": 1, "brake": 0, "hw_therm": 0, "sw_therm": 0,
+                 "gpu_lim_w": 140}
                 | fast(i / 10) for i in range(-150, 150)]
         name = f"{at(sec):%Y%m%d-%H%M%S}_{GAME}_卡顿"
         write_gz(folder / f"{name}.csv.gz", FRAME_COLS, frames)

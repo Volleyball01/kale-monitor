@@ -98,6 +98,84 @@ class Causes(unittest.TestCase):
         self.assertEqual(report.clock("00:00:01.000", dt.datetime(2026, 1, 2, 23, 59, 58)).day, 3)
 
 
+class LenovoPower(unittest.TestCase):
+    """联想电源状态只作旁证：要分清没采到、没变化和有变化。"""
+
+    def event(self, value, brake=True, delay=0, lenovo=True):
+        """value：秒 -> (ac_fit_oc, charge_mode)，None 表示这一秒没采到。delay：晚几秒才写出。"""
+        seconds = {at(s): {"fg": "1"} | ({"mode": "3"} if lenovo else {}) for s in range(-15, 15)}
+        for s in range(-15, 15 - delay):
+            v = value(s)
+            if v:
+                seconds[at(s + delay)] |= {"ac_fit_oc": v[0], "charge_mode": v[1], "power_query_ms": "6.5",
+                                           "ec_sample_time": at(s + 0.4).isoformat(" ", "milliseconds")}
+        frames = [{"t": hms(0), "frame_ms": "200", "gpu_busy": "5", "fg": "1"}]
+        fast = [{"t": hms(s / 10), "cpu_perf": "140", "ac": "1", "brake": "2500" if brake and s > 0 else "0",
+                 "gpu_lim_w": "15" if brake and 0 < s < 10 else "140"} for s in range(-150, 150)]
+        return report.analyze(frames, fast, seconds, T0)
+
+    def note(self, *args, **kw):
+        return next((n for n in self.event(*args, **kw)["notes"] if n.startswith("联想电源状态")), None)
+
+    def test_change(self):
+        for delay in (0, 1, 4):                      # 晚写出也按实际查询时刻算
+            n = self.note(lambda s: ("0", "2") if s == 0 else ("1", "1"), delay=delay)
+            self.assertIn("IsACFitForOC 有变化 1 → 0 → 1（首次变化在 20:59:59.400 到 21:00:00.400 之间）", n)
+            self.assertIn("GetPowerChargeMode 有变化 1 → 2 → 1", n)
+            self.assertIn("Windows 显示插电", n)
+            self.assertIn("计数从 21:00:00.100 起增加", n)
+            self.assertIn("不能据此认定故障", n)
+
+    def test_only_one_changes(self):
+        n = self.note(lambda s: ("1", "2" if s == 0 else "1"))
+        self.assertIn("IsACFitForOC 采到 6 次，都是 1", n)
+        self.assertIn("GetPowerChargeMode 有变化", n)
+
+    def test_stable_even_when_zero(self):
+        n = self.note(lambda s: ("0", "1"))
+        self.assertIn("IsACFitForOC 采到 6 次，都是 0", n)
+        self.assertIn("更短的变化可能漏掉", n)
+        self.assertNotIn("有变化", n)
+
+    def test_missing_and_failed(self):
+        self.assertIn("附近没有采到", self.note(lambda s: None))
+        self.assertIn("附近没有采到", self.note(lambda s: ("0", "2") if s < -8 else None))
+        self.assertIn("没读到数值", self.note(lambda s: ("", "")))
+        self.assertIn("IsACFitForOC 没读到", self.note(lambda s: ("", "1")))
+        self.assertIn("最长隔了 3.0 秒", self.note(lambda s: None if s in (0, 1) else ("1", "1")))
+
+    def test_several_samples_in_one_row(self):
+        row = {"fg": "1", "ac_fit_oc": "1;0;", "charge_mode": "1;2;1", "power_query_ms": "6;7;8",
+               "ec_sample_time": ";".join(at(s).isoformat(" ", "milliseconds") for s in (-1, 0, 1))}
+        text, changed = report.lenovo_power({at(2): row}, [(T0, T0)], lambda t: True, [], [])
+        self.assertTrue(changed)
+        self.assertIn("IsACFitForOC 有变化 1 → 0（", text)
+        self.assertIn("GetPowerChargeMode 有变化 1 → 2 → 1", text)
+        self.assertIn("查询最长 8 毫秒", text)
+
+    def test_two_hitches_are_not_a_sampling_gap(self):
+        seconds = {at(s): {"ac_fit_oc": "1", "charge_mode": "1", "power_query_ms": "6",
+                           "ec_sample_time": at(s).isoformat(" ")} for s in range(-15, 15)}
+        frames = [{"t": hms(s), "frame_ms": "200", "fg": "1"} for s in (-6, 6)]
+        fast = [{"t": hms(s / 10), "ac": "1", "brake": "9" if s > 60 else "0"} for s in range(-150, 150)]
+        text = str(report.analyze(frames, fast, seconds, T0)["notes"])
+        self.assertIn("IsACFitForOC 采到", text)
+        self.assertNotIn("最长隔了", text)
+
+    def test_other_computers_see_nothing(self):
+        self.assertIsNone(self.note(lambda s: None, lenovo=False))
+
+    def test_cause_is_not_affected(self):
+        change = lambda s: ("0", "2") if s == 0 else ("1", "1")
+        self.assertEqual(self.event(change)["cause"], report.POWER)
+        self.assertEqual(self.event(change, brake=False)["cause"], report.UNKNOWN)
+        self.assertIn("有变化", self.note(change, brake=False))
+        self.assertIsNone(self.note(lambda s: ("1", "1"), brake=False))
+
+    def test_power_limit(self):
+        self.assertIn("显卡功率上限最高 140 W、最低 15 W", self.event(lambda s: None)["notes"][0])
+
+
 class Commands(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

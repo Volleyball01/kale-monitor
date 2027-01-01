@@ -26,6 +26,7 @@ class Simulate(unittest.TestCase):
         self.assertIn("真卡了", text)
         self.assertIn("没查到卡顿", text)
         self.assertIn("全是编的", text)
+        self.assertIn("IsACFitForOC 有变化 1 → 0 → 1", text)
 
     def test_real_records_untouched(self):
         before = sorted((p.name, p.read_bytes()) for p in self.real.iterdir())

@@ -280,8 +280,10 @@ SUMMARY = ["time", "fg", "fps", "avg_ms", "max_ms", "slow28", "slow50", "cpu_bus
            "gpu_reason", "pstate", "gpu_lim_w", "cpu_perf_min", "pkg_mw_min", "gpu_mhz_min", "gpu_lim_min",
            "d_sw_power", "d_sw_therm", "d_hw_therm", "d_brake", "ac", "bat_mw", "bat_mwh", "cpu_temp", "ec_gpu_temp",
            "fan0", "fan1", "mode", "bat_mv", "ec_ms", "fast_n", "fast_gap", "game_cpu", "game_threads", "game_priv_mb", "game_hardfaults", "game_read_mb",
-           "game_write_mb", "pm_cpu", "self_ms", "lag_ms", "ping_router", "ping_net", "top"]
+           "game_write_mb", "pm_cpu", "self_ms", "lag_ms", "ping_router", "ping_net", "top",
+           "ac_fit_oc", "charge_mode", "ec_sample_time", "power_query_ms"]  # 新列只加在末尾
 EC_COLS = ["cpu_temp", "ec_gpu_temp", "fan0", "fan1", "mode", "bat_mv", "ec_ms"]
+POWER_COLS = ["ac_fit_oc", "charge_mode", "ec_sample_time", "power_query_ms"]  # 旧版小助手没有这四列
 
 
 def fmt(v):
@@ -382,6 +384,7 @@ class Session:
         self.last_totals = {}
         self.done = threading.Event()
         self.ec_rows = 0
+        self.ec_tail = ""
         self.net_row = {}
         self.frames = self.events = 0
 
@@ -547,13 +550,28 @@ class Session:
         try:
             if self.ec_file is None:
                 self.ec_file = EC_FILE.open(encoding="ascii")
-            lines = [x for x in self.ec_file.read().splitlines() if x.count(",") == len(EC_COLS) - 1]
+            # 最后一行可能只写了一半，留到下次再拼，免得半行新格式被当成旧格式
+            *lines, self.ec_tail = (self.ec_tail + self.ec_file.read()).split("\n")
         except OSError:
             return {}
-        if not lines:
-            return {}
-        self.ec_rows += len(lines)
-        return dict(zip(EC_COLS, lines[-1].split(",")))
+        out, power = {}, []
+        for line in lines:
+            vals = line.strip().split(",")
+            if len(vals) not in (len(EC_COLS), len(EC_COLS) + len(POWER_COLS)):
+                continue
+            self.ec_rows += 1
+            out = dict(zip(EC_COLS, vals))           # 温度、风扇取最新的一次
+            if any(vals[len(EC_COLS):]):
+                power.append(vals[len(EC_COLS):])
+        # 一秒里读到几次就全留下，用分号隔开，短暂变化不会被后一次盖掉
+        return out | dict(zip(POWER_COLS, map(";".join, zip(*power))))
+
+    def last_ec(self, row):
+        """结束时把还没读的联想电源读数补进最后一行，不动这一行原有的温度和风扇。"""
+        late = self.ec_stats()
+        if "ec_sample_time" in late:
+            for k in POWER_COLS:
+                row[k] = f"{row[k]};{late[k]}" if k in row else late[k]
 
     # ---- 每秒 ----
     def frame_stats(self, sec):
@@ -664,6 +682,8 @@ class Session:
                         self.check_event_end(now)
                     self.write_events()
                     self.source.ensure()             # 逐帧录制断了就重试，其余数据照常记录
+                if waiting:
+                    self.last_ec(waiting[max(waiting)])
                 for sec in sorted(waiting):
                     self.emit(out, sec, waiting[sec])
         finally:

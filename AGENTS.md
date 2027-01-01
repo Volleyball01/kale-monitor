@@ -109,6 +109,8 @@
 | `d_brake`、`d_hw_therm`、`d_sw_therm`、`d_sw_power` | 四个累计列在这一秒**增加了**多少毫秒，可以直接用 |
 | `ac`、`bat_mw`、`bat_mwh` | 是否插电、电池充放电功率（负数为放电）、剩余电量 |
 | `cpu_temp`、`ec_gpu_temp`、`fan0`、`fan1`、`mode`、`bat_mv`、`ec_ms` | 只有部分联想游戏本才有：温度、风扇、性能模式、电池电压、读取耗时。`mode` 的数字含义随机型不同，不要猜 |
+| `ac_fit_oc`、`charge_mode` | 只有部分联想游戏本才有：`IsACFitForOC`、`GetPowerChargeMode` 的原始返回值。**0 是有效值，空白才是没读到**。数值含义没有官方说明，不要把 0 或 2 直接说成故障 |
+| `ec_sample_time`、`power_query_ms` | 上面两项实际开始查询的本地时间、两项合计耗时（毫秒）。对时间用 `ec_sample_time`，不要用所在行的 `time`，它可能晚一秒或更久才写出。同一行读到几次时，这四列各用分号隔开，按顺序一一对应 |
 | `game_cpu`、`game_threads`、`game_priv_mb` | 游戏的 CPU 占用（100 是占满一个逻辑核心）、线程数、内存 |
 | `game_read_mb`、`game_write_mb`、`game_hardfaults` | 游戏这一秒读写了多少 MB、有多少次要去硬盘取内存数据 |
 | `top` | 除游戏外最占 CPU 的三个程序，`程序名:占用`，单位同 `game_cpu` |
@@ -121,6 +123,7 @@
 |---|---|---|
 | HW Power Brake | `brake` 增加 | GPU 响应外部信号降频。另查 `cpu_perf` 和慢帧，不推断谁先触发 |
 | 电源切换 | `ac` 在 0 和 1 之间变化 | 系统报告电源状态变化，未定位故障部件 |
+| 联想电源状态 | `ac_fit_oc`、`charge_mode` 在卡顿附近变了，平时不变 | 同时出现。约 1 秒采一次，分不清 1 秒内的先后；没变化也不能排除更短的变化。认不出坏的是适配器、接口还是主板 |
 | 显卡温度限速 | `hw_therm` 或 `sw_therm` 增加 | 驱动记录温度限速，不代表它造成了卡顿 |
 | 降速 | `cpu_perf` 骤降，但未见上述信号 | 确实降速了，谁触发的不知道 |
 | 加载 | 慢帧那一秒的 `game_read_mb` 明显升高；`game_hardfaults` 也升高就更可疑 | 疑似。读得多不等于硬盘慢。`kale why` 会算上前后几秒，要核对读盘最多的那一秒是不是真的卡了 |
